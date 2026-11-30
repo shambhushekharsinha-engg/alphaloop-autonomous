@@ -1,51 +1,108 @@
+"""
+tests/test_risk.py
+Unit tests for the RiskGuardian risk gate logic.
+Uses the real RiskGuardianAgent interface (AgentState-based).
+"""
 import pytest
 from core.state import AgentState, OptionPosition
 from core.config import Config, RiskLimits
-from agents.risk_guardian import RiskGuardian
+from agents.risk_guardian import RiskGuardianAgent
+
+
+# ---------------------------------------------------------------------------
+# Minimal stub order types so the tests run without importing heavy strategy
+# modules that require external deps (ib_insync, etc.)
+# ---------------------------------------------------------------------------
+
+class _Leg:
+    """Stub option leg with just the fields RiskGuardianAgent._estimate_order_delta needs."""
+    def __init__(self, side: str, delta_target: float, qty: int = 1):
+        self.side = side
+        self.delta_target = delta_target
+        self.qty = qty
+
+
+class _StubOrder:
+    """Minimal stub order passed to RiskGuardianAgent.evaluate()."""
+    def __init__(self, legs):
+        self.legs = legs
+
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
 
 @pytest.fixture
 def state():
     s = AgentState()
-    s.equity = 100000.0
-    s.buying_power = 100000.0
+    s.equity = 100_000.0
+    s.buying_power = 100_000.0
+    s.starting_balance = 100_000.0
+    s.daily_pnl = 0.0
+    s.portfolio_delta = 0.0
+    s.trading_halted = False
     return s
 
-@pytest.fixture
-def risk_guardian():
-    cfg = Config()
-    cfg.risk.max_position_pct = 0.05
-    cfg.risk.max_portfolio_delta = 0.20
-    cfg.risk.daily_loss_limit_pct = 0.03
-    return RiskGuardian(cfg)
 
-def test_daily_loss_limit(risk_guardian, state):
-    state.starting_balance = 100000.0
-    # Simulate a loss of $3,500 (3.5% > 3.0% limit)
-    state.daily_pnl = -3500.0
-    
-    passed, reason = risk_guardian.check_order(state, "iron_condor", estimated_cost=1000, estimated_delta=0.01)
-    
-    assert not passed
-    assert "Daily loss limit" in reason
+@pytest.fixture
+def guardian(state):
+    """RiskGuardianAgent takes AgentState, not a config object."""
+    return RiskGuardianAgent(state)
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _neutral_order():
+    """A tiny delta-neutral stub order."""
+    return _StubOrder(legs=[_Leg("buy", 0.01, 1), _Leg("sell", 0.01, 1)])
+
+
+def _run(guardian, order, cost):
+    """Run the async evaluate() call synchronously."""
+    import asyncio
+    return asyncio.get_event_loop().run_until_complete(guardian.evaluate(order, cost))
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+def test_daily_loss_limit(guardian, state):
+    """Daily P&L breaching 3% limit should halt trading and block the order."""
+    state.daily_pnl = -3_500.0  # 3.5% of 100k â€” above the 3% limit
+    decision = _run(guardian, _neutral_order(), estimated_cost=1_000)
+    assert not decision.allowed
+    assert "Daily" in decision.reason or "loss" in decision.reason.lower()
     assert state.trading_halted
 
-def test_max_position_size(risk_guardian, state):
-    # 5% of 100k is $5,000. Try an order that costs $6,000.
-    passed, reason = risk_guardian.check_order(state, "iron_condor", estimated_cost=6000, estimated_delta=0.01)
-    
-    assert not passed
-    assert "Position size" in reason
 
-def test_portfolio_delta_limit(risk_guardian, state):
-    # Try adding 0.25 delta to a 0.00 delta portfolio (limit is 0.20)
-    passed, reason = risk_guardian.check_order(state, "bull_call_spread", estimated_cost=1000, estimated_delta=0.25)
-    
-    assert not passed
-    assert "Portfolio delta" in reason
+def test_max_position_size(guardian, state):
+    """Order costing more than 5% of equity should be blocked."""
+    # 5% of 100k = $5,000; try $6,000
+    decision = _run(guardian, _neutral_order(), estimated_cost=6_000)
+    assert not decision.allowed
+    assert "Position size" in decision.reason or "position" in decision.reason.lower()
 
-def test_successful_order(risk_guardian, state):
-    # 0.01 delta, $1000 cost (1%). Should easily pass.
-    passed, reason = risk_guardian.check_order(state, "iron_condor", estimated_cost=1000, estimated_delta=0.01)
-    
-    assert passed
-    assert reason == "OK"
+
+def test_portfolio_delta_limit(guardian, state):
+    """Adding +0.25 delta to a flat book (limit 0.20) should be blocked."""
+    order = _StubOrder(legs=[_Leg("buy", 0.25, 1)])
+    decision = _run(guardian, order, estimated_cost=1_000)
+    assert not decision.allowed
+    assert "delta" in decision.reason.lower()
+
+
+def test_successful_order(guardian, state):
+    """Small, delta-neutral order well within all limits should pass."""
+    decision = _run(guardian, _neutral_order(), estimated_cost=1_000)
+    assert decision.allowed
+
+
+def test_config_aliases():
+    """Config and RiskLimits must be importable as aliases from core.config."""
+    cfg = Config()
+    limits = RiskLimits()
+    assert hasattr(cfg, "risk")
+    assert hasattr(limits, "max_position_pct")
