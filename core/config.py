@@ -40,7 +40,7 @@ class RiskConfig:
     max_position_pct: float = float(os.environ.get("MAX_POSITION_PCT", "0.05"))
     # Maximum total portfolio delta allowed (market-neutral bias)
     max_portfolio_delta: float = float(os.environ.get("MAX_PORTFOLIO_DELTA", "0.20"))
-    # Intraday loss limit — halt if daily P&L drops below this fraction of equity
+    # Intraday loss limit â€” halt if daily P&L drops below this fraction of equity
     daily_loss_limit_pct: float = float(os.environ.get("DAILY_LOSS_LIMIT_PCT", "0.03"))
     # Maximum concurrent open options positions
     max_concurrent_positions: int = int(os.environ.get("MAX_CONCURRENT_POSITIONS", "5"))
@@ -84,3 +84,7 @@ class AppConfig:
 
 # Singleton config instance
 config = AppConfig()
+
+# Convenience aliases used by tests and external modules
+Config = AppConfig
+RiskLimits = RiskConfig
