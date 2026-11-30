@@ -24,7 +24,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           if [ -f requirements.txt ]; then pip install -r requirements.txt || true; fi
-          pip install flake8 pytest
+          pip install flake8 pytest python-dotenv
 
       - name: Lint with flake8 (critical errors only)
         run: |
@@ -40,9 +40,8 @@ jobs:
         run: |
           if [ -d tests ] && [ -n "$(find tests -name 'test_*.py' 2>/dev/null)" ]; then
             python -m pytest tests/ -v --tb=short \
-              --ignore=tests/test_risk.py \
               --continue-on-collection-errors 2>&1; code=$?
             [ "$code" -eq 4 ] || [ "$code" -eq 5 ] && exit 0 || exit $code
           else
-            echo "No test files found — skipping pytest"
+            echo "No test files found â€” skipping pytest"
           fi
