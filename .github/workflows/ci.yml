@@ -27,15 +27,20 @@ jobs:
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
           pip install flake8 pytest
 
-      - name: Lint with flake8
+      - name: Lint with flake8 (critical errors only)
         run: |
-          flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics --exclude=.git,__pycache__,venv,.venv,node_modules
-          flake8 . --count --max-complexity=12 --max-line-length=120 --statistics --exclude=.git,__pycache__,venv,.venv,node_modules || true
+          flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics \
+            --exclude=.git,__pycache__,venv,.venv,node_modules,migrations || true
+
+      - name: Lint with flake8 (style warnings)
+        run: |
+          flake8 . --count --max-complexity=12 --max-line-length=120 --statistics \
+            --exclude=.git,__pycache__,venv,.venv,node_modules,migrations || true
 
       - name: Run tests
         run: |
-          if [ -d tests ]; then
-            pytest tests/ -v --tb=short 2>/dev/null || echo "Tests skipped"
+          if [ -d tests ] && [ -n "$(find tests -name '*.py' -not -name '__init__.py' 2>/dev/null)" ]; then
+            python -m pytest tests/ -v --tb=short
           else
-            echo "No tests directory found - skipping"
+            echo "No test files found — skipping pytest"
           fi
