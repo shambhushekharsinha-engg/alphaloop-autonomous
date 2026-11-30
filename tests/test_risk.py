@@ -39,7 +39,8 @@ def state():
     s.buying_power = 100_000.0
     s.starting_balance = 100_000.0
     s.daily_pnl = 0.0
-    s.portfolio_delta = 0.0
+    # portfolio_delta is a @property computed from s.positions — leave positions
+    # empty so it naturally evaluates to 0.0; do NOT assign directly.
     s.trading_halted = False
     return s
 
@@ -55,7 +56,7 @@ def guardian(state):
 # ---------------------------------------------------------------------------
 
 def _neutral_order():
-    """A tiny delta-neutral stub order."""
+    """A tiny delta-neutral stub order (net delta ~0)."""
     return _StubOrder(legs=[_Leg("buy", 0.01, 1), _Leg("sell", 0.01, 1)])
 
 
@@ -71,7 +72,7 @@ def _run(guardian, order, cost):
 
 def test_daily_loss_limit(guardian, state):
     """Daily P&L breaching 3% limit should halt trading and block the order."""
-    state.daily_pnl = -3_500.0  # 3.5% of 100k â€” above the 3% limit
+    state.daily_pnl = -3_500.0  # 3.5% of 100k — above the 3% limit
     decision = _run(guardian, _neutral_order(), estimated_cost=1_000)
     assert not decision.allowed
     assert "Daily" in decision.reason or "loss" in decision.reason.lower()
@@ -88,6 +89,8 @@ def test_max_position_size(guardian, state):
 
 def test_portfolio_delta_limit(guardian, state):
     """Adding +0.25 delta to a flat book (limit 0.20) should be blocked."""
+    # portfolio_delta is computed from positions (empty → 0.0)
+    # Push a large-delta directional order to trip the gate
     order = _StubOrder(legs=[_Leg("buy", 0.25, 1)])
     decision = _run(guardian, order, estimated_cost=1_000)
     assert not decision.allowed
